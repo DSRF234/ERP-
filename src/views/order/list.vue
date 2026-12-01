@@ -8,7 +8,7 @@
 
     <div class="filters">
       <el-input v-model="kw" size="small" placeholder="单号 / 收件人 / 手机号" style="width: 210px" clearable />
-      <el-select v-model="f.carrier" size="small" style="width: 130px" placeholder="快递公司">
+      <el-select v-if="status === 'shipped' || status === 'done'" v-model="f.carrier" size="small" style="width: 130px" placeholder="快递公司">
         <el-option label="全部快递" value="" />
         <el-option v-for="c in ['顺丰', '圆通', '中通', '韵达', '邮政']" :key="c" :label="c" :value="c" />
       </el-select>
@@ -39,7 +39,7 @@
 
       <div v-if="batchMode" class="batch-bar">
         <span class="sel">已选 <b>{{ selected.length }}</b> 条</span>
-        <span class="batch-tip">勾选订单后统一选择快递公司，库存充足的直接通过进入待发货</span>
+        <span class="batch-tip">勾选后按库存批量通过进入待发货，快递公司由 WMS 发货时回传</span>
         <div class="batch-acts">
           <el-button size="small" type="primary" :disabled="!selected.length" @click="openBatch">确认批量审核</el-button>
           <el-button size="small" @click="exitBatch">退出批量</el-button>
@@ -86,7 +86,7 @@
         <el-table-column label="平台类型" min-width="140">
           <template #default="{ row }">{{ row.platform }} · {{ row.shop }}</template>
         </el-table-column>
-        <el-table-column v-if="status === 'pending' || status === 'shipped' || status === 'done'" prop="carrier"
+        <el-table-column v-if="status === 'shipped' || status === 'done'" prop="carrier"
           label="快递公司" width="96" />
         <el-table-column v-if="status === 'shipped' || status === 'done'" prop="expressNo"
           label="快递单号" width="140">
@@ -201,15 +201,6 @@
           <template v-else>本批全部可正常通过。</template>
         </div>
       </div>
-
-      <el-form label-width="96px" size="small" class="batch-form">
-        <el-form-item label="统一快递公司" required>
-          <el-select v-model="batchCarrier" placeholder="请选择本批订单的快递公司" style="width: 240px">
-            <el-option v-for="c in CARRIERS" :key="c.name" :label="c.name" :value="c.name" />
-          </el-select>
-          <span class="form-tip">审核通过后按该快递公司生成运单号</span>
-        </el-form-item>
-      </el-form>
 
       <div class="sub-t">本批订单校验结果</div>
       <el-table :data="batchRows" size="small" max-height="320" border>
@@ -379,7 +370,10 @@
               {{ LOGI_TEXT[detailOrder.status] || '—' }}
             </el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="快递公司">{{ detailOrder.carrier || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="快递公司">
+            <span v-if="detailOrder.carrier">{{ detailOrder.carrier }}</span>
+            <span v-else class="sub">WMS 发货时回传</span>
+          </el-descriptions-item>
           <el-descriptions-item label="出库单号"><span class="mono">{{ detailOrder.outboundNo || '—' }}</span></el-descriptions-item>
           <el-descriptions-item label="运单号"><span class="mono">{{ detailOrder.expressNo || '—' }}</span></el-descriptions-item>
           <el-descriptions-item v-if="detailOrder.shippedAt" label="发货时间">{{ detailOrder.shippedAt }}</el-descriptions-item>
@@ -548,7 +542,7 @@ import { ref, reactive, computed, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
 import { money, timeLeft } from '@/utils/format'
-import { useOrderStore, CARRIERS } from '@/stores/order'
+import { useOrderStore } from '@/stores/order'
 import { useStockStore, WAREHOUSES } from '@/stores/stock'
 import { tickets as afterTickets, nowStr } from '@/data/aftersale'
 import { orderTrackOf } from '@/data/orderTrack'
@@ -752,7 +746,6 @@ const batchMode = ref(false)
 const selected = ref([])
 const tableRef = ref(null)
 const batchVisible = ref(false)
-const batchCarrier = ref('')
 const batchRows = ref([])
 const holdVisible = ref(false)
 const holdList = ref([])
@@ -794,7 +787,6 @@ function openBatch() {
   const list = [...selected.value]
   if (!list.length) return ElMessage.warning('请先勾选待审核的订单')
   batchRows.value = list.map(o => ({ o, chk: stockCheck(o) }))
-  batchCarrier.value = ''
   batchVisible.value = true
 }
 
@@ -809,13 +801,12 @@ function batchLater() {
 
 /** 确认审核：本仓充足的直接进待发货，其余进「库存不足订单」 */
 function confirmBatch() {
-  if (!batchCarrier.value) return ElMessage.warning('请先选择快递公司')
   const passRows = batchRows.value.filter(r => r.chk.state === 'ok')
   const hold = batchRows.value.filter(r => r.chk.state !== 'ok').map(r => r.o)
   const passed = []
   const failed = []
   passRows.forEach(r => {
-    const res = store.approve(r.o, null, batchCarrier.value)
+    const res = store.approve(r.o, null)
     if (res.ok) passed.push(r.o)
     else failed.push({ no: r.o.no, msg: res.msg })
   })
@@ -863,7 +854,7 @@ function pass() {
   ElMessage({
     type: 'success',
     duration: 4200,
-    message: `审核通过，订单已进入「待发货」（承运：${res.carrier}）`
+    message: `审核通过，订单已进入「待发货」（出库单号 ${res.outboundNo}），快递由 WMS 发货时回传`
   })
 }
 
@@ -874,14 +865,14 @@ function doReject() {
   ElMessage.success('已驳回：' + rejectReason.value)
 }
 
-/** 待发货 → 已发货：模拟 WMS 出库回传 */
+/** 待发货 → 已发货：模拟 WMS 出库回传（快递公司与运单号由 WMS 带回） */
 function shipOut(row) {
   ElMessageBox.confirm(
-    `模拟 WMS 出库回传：将为订单 ${row.no} 生成运单号并转入「已发货」，确认继续？`,
+    `模拟 WMS 出库回传：WMS 将为订单 ${row.no} 指定快递公司并生成运单号，订单转入「已发货」，确认继续？`,
     '模拟出库回传', { type: 'info', confirmButtonText: '确认回传' }
   ).then(() => {
     const res = store.ship(row)
-    if (res) ElMessage.success(`已回传：${res.carrier} ${res.expressNo}，订单进入「已发货」`)
+    if (res) ElMessage.success(`WMS 已回传：${res.carrier} ${res.expressNo}，订单进入「已发货」`)
   }).catch(() => {})
 }
 

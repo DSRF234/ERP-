@@ -1315,7 +1315,17 @@ const HIST = [
 ]
 
 export const useOrderStore = defineStore('order', {
-  state: () => ({ orders: [...SEED, ...HIST].map(o => ({ ...o })) }),
+  state: () => ({
+    /**
+     * 审核 / 待发货阶段不记录快递公司：快递由 WMS 出库时决定。
+     * 历史数据里若残留 carrier，加载时统一清掉，避免这几个阶段出现承运信息。
+     */
+    orders: [...SEED, ...HIST].map(o => {
+      const copy = { ...o }
+      if (copy.status === 'review' || copy.status === 'pending') delete copy.carrier
+      return copy
+    })
+  }),
 
   getters: {
     /** 按状态取列表 */
@@ -1336,10 +1346,9 @@ export const useOrderStore = defineStore('order', {
   actions: {
     /**
      * 审核通过：校验订单状态与库存，通过后进入「待发货」并扣减可用库存。
-     * carrierName 为空时随机取一家快递公司（单条审核沿用此行为）；
-     * 批量审核传入用户选择的统一快递公司。
+     * 快递公司不在审核阶段确定，由 WMS 出库回传时带回。
      */
-    approve(order, warehouse, carrierName) {
+    approve(order, warehouse) {
       const target = this.orders.find(o => o.no === order.no)
       if (!target) return { ok: false, msg: '订单不存在' }
       if (target.status !== 'review') return { ok: false, msg: '只有待审核订单可以审核' }
@@ -1355,26 +1364,27 @@ export const useOrderStore = defineStore('order', {
         }
       }
 
-      const { carrier } = genExpress(carrierName)
       target.warehouse = wh
       target.status = 'pending'
-      target.carrier = carrier
       target.approvedAt = now()
       target.outboundNo = 'OUT' + Date.now().toString().slice(-10)
+      // 快递公司由 WMS 出库时决定，审核与待发货阶段不记录
+      delete target.carrier
       // 尚未发货，清掉可能残留的运单信息与待处理标记
       delete target.expressNo
       delete target.shippedAt
       delete target.deferredAt
 
       target.goods.forEach(g => stock.deduct(g.sku, wh, g.qty))
-      return { ok: true, carrier, outboundNo: target.outboundNo }
+      return { ok: true, outboundNo: target.outboundNo }
     },
 
-    /** 模拟 WMS 出库回传：待发货 → 已发货，生成运单号 */
+    /** 模拟 WMS 出库回传：由 WMS 指定快递公司并生成运单号，待发货 → 已发货 */
     ship(order, trackingNo) {
       const target = this.orders.find(o => o.no === order.no)
       if (!target || target.status !== 'pending') return null
-      const res = genExpress(target.carrier)
+      const res = genExpress()
+      target.carrier = res.carrier
       target.expressNo = trackingNo || res.expressNo
       target.status = 'shipped'
       target.shippedAt = now()
@@ -1402,6 +1412,8 @@ export const useOrderStore = defineStore('order', {
       const target = this.orders.find(o => o.no === order.no)
       if (!target) return
       target.status = 'review'
+      // 撤回后退回审核，承运信息一并清掉，等 WMS 重新回传
+      delete target.carrier
       delete target.expressNo
       delete target.shippedAt
     },
@@ -1436,7 +1448,6 @@ export const useOrderStore = defineStore('order', {
 
     /** 新建订单：直接进入待审核 */
     create(form) {
-      const { carrier, expressNo } = genExpress()
       const amount = Number(form.amount) || 0
       /* 线下门店没有平台代收：平台结算固定 0，实际到账 = 订单金额 */
       const offline = form.platform === '线下'
@@ -1461,7 +1472,7 @@ export const useOrderStore = defineStore('order', {
         receiver: form.receiver, phone: form.phone,
         province: form.province || '',
         address: form.address,
-        note: form.note || '', carrier, expressNo,
+        note: form.note || '',
         amount, settle, actual: +(amount - settle).toFixed(2),
         warehouse: form.warehouse || '华东主仓',
         payTime: now(), orderTime: now(), deadline: offsetHours(48),

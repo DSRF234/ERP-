@@ -89,6 +89,10 @@ export async function loadFromDb(pinia) {
   const O = useOrderStore(pinia)
   /* 商品基础信息以主数据为准：订单明细与采购明细上的名称/规格/单位一律按 code 回填 */
   ;(data.orders || []).forEach(o => (o.goods || []).forEach(g => applySkuMaster(g, 'sku')))
+  /* 审核 / 待发货不记录快递公司：库里的历史残留字段在载入时清掉 */
+  ;(data.orders || []).forEach(o => {
+    if (o.status === 'review' || o.status === 'pending') delete o.carrier
+  })
   ;(data.purchase || []).forEach(p => (p.items || []).forEach(i => applySkuMaster(i, 'code')))
   ;(data.stock || []).forEach(r => applySkuMaster(r, 'code'))
   replaceAll(O.orders, data.orders)

@@ -45,13 +45,15 @@ try {
              items: [{ sku: 'SKU-100231', name: '雅诗兰黛小棕瓶', spec: '50ml', qty: 1 }] })
   ok('B1 新建订单进入待审核', O.byStatus('review').length === beforeReview + 1)
   const o = O.byStatus('review').find(x => x.amount === 1000)
-  const r1 = O.approve(o, '华南仓', '圆通')
+  const r1 = O.approve(o, '华南仓')
   ok('B2 审核通过 → 待发货', r1.ok && O.orders.find(x => x.no === o.no).status === 'pending')
   ok('B3 生成出库单号', !!r1.outboundNo, r1.outboundNo)
-  ok('B4 待发货阶段无运单号', !O.orders.find(x => x.no === o.no).expressNo)
+  ok('B4 待发货阶段不记录快递与运单号',
+    !O.orders.find(x => x.no === o.no).expressNo && !O.orders.find(x => x.no === o.no).carrier)
   const ship = O.ship(O.orders.find(x => x.no === o.no))
   ok('B5 出库回传 → 已发货', !!ship && O.orders.find(x => x.no === o.no).status === 'shipped', ship?.expressNo)
-  ok('B6 已发货有运单号', !!O.orders.find(x => x.no === o.no).expressNo)
+  ok('B6 已发货由 WMS 带回快递与运单号',
+    !!O.orders.find(x => x.no === o.no).expressNo && !!O.orders.find(x => x.no === o.no).carrier)
   ok('B7 确认收货成功', O.confirmReceive(O.orders.find(x => x.no === o.no)).ok)
   const done = O.orders.find(x => x.no === o.no)
   ok('B8 完结后售后状态=已完结', done.afterStatus === '已完结')
