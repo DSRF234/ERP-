@@ -457,10 +457,13 @@
       <el-form :model="form" label-width="96px" size="small">
         <el-row :gutter="12">
           <el-col :span="12"><el-form-item label="平台"><el-select v-model="form.platform" style="width:100%">
-            <el-option v-for="p in ['天猫','抖音','京东','小程序']" :key="p" :label="p" :value="p" /></el-select></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="店铺"><el-input v-model="form.shop" placeholder="如：旗舰店" /></el-form-item></el-col>
+            <el-option v-for="p in PLATFORMS" :key="p" :label="p" :value="p" /></el-select></el-form-item></el-col>
+          <el-col :span="12"><el-form-item :label="form.platform === '线下' ? '门店名称' : '店铺'">
+            <el-input v-model="form.shop" :placeholder="form.platform === '线下' ? '如：星野优选·万象城店' : '如：旗舰店'" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item label="收件人"><el-input v-model="form.receiver" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="手机号"><el-input v-model="form.phone" maxlength="11" placeholder="11 位手机号" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="手机号" :error="phoneError">
+            <el-input v-model="form.phone" placeholder="请输入 11 位手机号" @input="onPhoneInput" @blur="checkPhone" />
+          </el-form-item></el-col>
           <el-col :span="12">
             <el-form-item label="收货省份">
               <el-select v-model="form.province" filterable placeholder="搜索 / 选择省份" style="width:100%">
@@ -611,6 +614,23 @@ const createVisible = ref(false)
 const cur = ref(null)
 const useAlt = ref(true)
 const rejectReason = ref('')
+const PLATFORMS = ['天猫', '抖音', '京东', '小程序', '线下']
+
+/** 手机号：只允许数字，11 位；多了少了都提示具体差额 */
+const phoneError = ref('')
+function onPhoneInput(v) {
+  const digits = String(v || '').replace(/\D/g, '')
+  if (digits !== String(v || '')) form.phone = digits
+  checkPhone()
+}
+function checkPhone() {
+  const n = String(form.phone || '').length
+  if (!n) phoneError.value = ''
+  else if (n < 11) phoneError.value = `手机号应为 11 位，还差 ${11 - n} 位`
+  else if (n > 11) phoneError.value = `手机号应为 11 位，已超出 ${n - 11} 位`
+  else phoneError.value = ''
+}
+
 const form = reactive({
   platform: '天猫', shop: '', receiver: '', phone: '',
   province: '', addressDetail: '', note: '', amount: 0,
@@ -912,6 +932,11 @@ function openCreate() {
 
 function createOrder() {
   if (!form.receiver) return ElMessage.error('请填写收件人')
+  if (String(form.phone || '').length !== 11) {
+    checkPhone()
+    return ElMessage.error(phoneError.value || '请填写 11 位手机号')
+  }
+  if (!/^1\d{10}$/.test(String(form.phone || ''))) return ElMessage.error('手机号格式不正确，应为 1 开头的 11 位数字')
   if (!form.province) return ElMessage.error('请选择收货省份')
   if (!form.addressDetail.trim()) return ElMessage.error('请填写详细地址')
   if (!createWarehouse.value) return ElMessage.error('该省份还没有配置发货仓库，请先在「发货仓设置」中分配')
@@ -1008,6 +1033,7 @@ function submitAfter() {
 </script>
 
 <style scoped>
+.opt-sub { float: right; color: var(--ink-3); font-size: 12px; }
 .filters { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
 .count { margin-left: auto; font-size: 12px; color: var(--ink-3); }
 .tl.danger { color: var(--danger); font-weight: 600; }

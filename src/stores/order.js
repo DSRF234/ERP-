@@ -13,6 +13,25 @@ import { useStockStore } from '@/stores/stock'
  *
  * 接入真实 WMS 后：把 ship() 换成 WMS 出库回传接口，其余流程不变。
  */
+/**
+ * 平台 → 单号前缀
+ * 系统内订单号统一为「前缀 2 位 + 日期 8 位 + 当日流水 3 位」，共 13 位：
+ *   TM20261126001 / DY20261124010 / JD20261117005 / XC20261108001
+ */
+export const PLATFORM_PREFIX = { 天猫: 'TM', 抖音: 'DY', 京东: 'JD', 小程序: 'XC', 线下: 'XX' }
+
+/** 生成订单号：同一平台同一天内流水自增，跨天从 001 重新开始 */
+export function nextOrderNo(orders, platform) {
+  const p = PLATFORM_PREFIX[platform] || 'QT'
+  const d = new Date()
+  const p2 = n => String(n).padStart(2, '0')
+  const prefix = p + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate())
+  const max = (orders || [])
+    .filter(o => String(o.no).startsWith(prefix))
+    .reduce((m, o) => Math.max(m, Number(String(o.no).slice(prefix.length)) || 0), 0)
+  return prefix + String(max + 1).padStart(3, '0')
+}
+
 export const CARRIERS = [
   { name: '顺丰', prefix: 'SF', len: 12 },
   { name: '圆通', prefix: 'YT', len: 13 },
@@ -1417,9 +1436,11 @@ export const useOrderStore = defineStore('order', {
 
     /** 新建订单：直接进入待审核 */
     create(form) {
-      const { carrier } = genExpress()
+      const { carrier, expressNo } = genExpress()
       const amount = Number(form.amount) || 0
-      const settle = +(amount * 0.05).toFixed(2)
+      /* 线下门店没有平台代收：平台结算固定 0，实际到账 = 订单金额 */
+      const offline = form.platform === '线下'
+      const settle = offline ? 0 : +(amount * 0.05).toFixed(2)
 
       const picked = (Array.isArray(form.items) ? form.items : [])
         .filter(i => i && i.sku)
@@ -1435,12 +1456,12 @@ export const useOrderStore = defineStore('order', {
         : [{ name: form.goodsName || '待补充商品', spec: '—', qty: Number(form.qty) || 1, sku: 'SKU-100231' }]
 
       const order = {
-        no: 'NEW' + Date.now().toString().slice(-9),
-        platform: form.platform, shop: form.shop || '自建店铺',
+        no: nextOrderNo(this.orders, form.platform),
+        platform: form.platform, shop: form.shop || (offline ? '线下门店' : '自建店铺'),
         receiver: form.receiver, phone: form.phone,
         province: form.province || '',
         address: form.address,
-        note: form.note || '', carrier,
+        note: form.note || '', carrier, expressNo,
         amount, settle, actual: +(amount - settle).toFixed(2),
         warehouse: form.warehouse || '华东主仓',
         payTime: now(), orderTime: now(), deadline: offsetHours(48),
