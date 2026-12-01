@@ -5,12 +5,35 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
+/**
+ * 本地凭据支持：server/.env（已被 .gitignore 忽略，不进仓库）。
+ * 优先级：进程环境变量 > server/.env > 代码内置默认值。
+ * 每台机器只需放一份自己的 .env，无需改仓库代码或把密码提交上去。
+ */
+function loadLocalEnv() {
+  const file = path.join(__dirname, '..', '.env')
+  if (!fs.existsSync(file)) return {}
+  const out = {}
+  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const s = line.trim()
+    if (!s || s.startsWith('#') || !s.includes('=')) continue
+    const i = s.indexOf('=')
+    const k = s.slice(0, i).trim()
+    let v = s.slice(i + 1).trim()
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1)
+    out[k] = v
+  }
+  return out
+}
+const LOCAL = loadLocalEnv()
+const cfg = (key, fallback) => process.env[key] ?? LOCAL[key] ?? fallback
+
 export const DB_CONFIG = {
-  host: process.env.DB_HOST || '127.0.0.1',
-  port: Number(process.env.DB_PORT || 3306),
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || '123456',
-  database: process.env.DB_NAME || 'erp_xingye',
+  host: cfg('DB_HOST', '127.0.0.1'),
+  port: Number(cfg('DB_PORT', 3306)),
+  user: cfg('DB_USER', 'root'),
+  password: cfg('DB_PASSWORD', '123456'),
+  database: cfg('DB_NAME', 'erp_xingye'),
   charset: 'utf8mb4',
   decimalNumbers: true,
   multipleStatements: true
